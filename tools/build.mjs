@@ -12,10 +12,13 @@
    internal link and anchor resolving to something that exists, and the same
    set of pages in both languages.
 
-   docs/media is written by tools/images.mjs and is left alone here.
+   docs/media is written by tools/images.mjs and is left alone here. So are docs/cms and docs/content, where SPINE's text
+   editor lives: the words typed there (docs/cms/texts.json) are laid over the wording of src/content on every build,
+   whoever runs it, so a build by hand never takes them away (src/lib/texts.mjs).
 
    Usage: node tools/build.mjs            preview (default)
-          SITE_MODE=production SITE_ORIGIN=https://example.com SITE_BASE=/ node tools/build.mjs */
+          SITE_MODE=production SITE_ORIGIN=https://example.com SITE_BASE=/ node tools/build.mjs
+          SITE_OUT=<folder> node tools/build.mjs      into a copy of docs/ (the text editor's own checks) */
 import { readFile, writeFile, mkdir, rm, readdir, stat, copyFile } from "node:fs/promises";
 import { Script } from "node:vm";
 import { existsSync } from "node:fs";
@@ -32,10 +35,12 @@ import { verification } from "../src/data/verification.mjs";
 import { ui } from "../src/i18n/ui.mjs";
 import { layout } from "../src/templates/layout.mjs";
 import { viewerData } from "../src/templates/components.mjs";
+import { layWords, markPage, named } from "../src/lib/texts.mjs";
 import { pageList, notFound, rootPage } from "../src/templates/pages/index.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const OUT = path.join(ROOT, "docs");
+const DOCS = path.join(ROOT, "docs");
+const OUT = path.resolve(process.env.SITE_OUT || DOCS);
 const SRC_ASSETS = path.join(ROOT, "src", "assets");
 
 assertConfig();
@@ -72,6 +77,10 @@ const fill = (v) => (typeof v === "string" ? fmt(v, FACTS) : Array.isArray(v) ? 
    the hotel, who is to answer. Private, so not in the repository; a clone builds without them. */
 const notesFile = path.join(ROOT, "_private/verification-notes.json");
 const notes = existsSync(notesFile) ? JSON.parse(await readFile(notesFile, "utf8")) : null;
+
+/* the words typed in SPINE, over the wording they were typed on */
+const fromSpine = path.join(OUT, "cms/texts.json");
+if (existsSync(fromSpine)) layWords(JSON.parse(await readFile(fromSpine, "utf8")).texts || {});
 
 /* the verification list must name real suites and real rows, and a printed note needs both languages */
 {
@@ -134,7 +143,7 @@ function dateLong(lang, iso) {
     .format(new Date(iso + "T00:00:00Z"));
 }
 
-function context(lang, page, { absoluteLinks = false } = {}) {
+function context(lang, page, { absoluteLinks = false, marks = false } = {}) {
   const depth = 1 + page.path.split("/").filter(Boolean).length;
   const root = absoluteLinks ? config.basePath : "../".repeat(depth);
   const other = lang === "en" ? "th" : "en";
@@ -148,11 +157,11 @@ function context(lang, page, { absoluteLinks = false } = {}) {
       if (o === null || o === undefined) throw new Error(`Missing text on ${lang}/${page.path}`);
       if (typeof o === "string") return fill(o);
       if (!(lang in o)) throw new Error(`No ${lang} text for ${JSON.stringify(o).slice(0, 80)}`);
-      return fill(o[lang]);
+      return marks ? named(o, fill(o[lang])) : fill(o[lang]);
     },
     t(key, vars) {
       if (!ui[key]) throw new Error(`Unknown interface string "${key}"`);
-      return fmt(ui[key][lang], vars);
+      return marks ? named(ui[key], fmt(ui[key][lang], vars)) : fmt(ui[key][lang], vars);
     },
     href: (p = "") => root + lang + "/" + p,
     altHref: root + other + "/" + page.path,
@@ -189,10 +198,12 @@ async function copyDir(from, to) {
   }
 }
 
-/* clean everything this build owns; docs/media belongs to tools/images.mjs and docs/map to tools/map.mjs */
+/* clean everything this build owns, and only that; docs/media belongs to tools/images.mjs, docs/map to tools/map.mjs,
+   docs/cms and docs/content to SPINE's text editor */
+const OWNED = new Set(["assets", ...config.languages, "index.html", "404.html", ".nojekyll", "sitemap.xml", "robots.txt"]);
 await mkdir(OUT, { recursive: true });
 for (const ent of await readdir(OUT)) {
-  if (ent === "media" || ent === "map") continue;
+  if (!OWNED.has(ent)) continue;
   await rm(path.join(OUT, ent), { recursive: true, force: true });
 }
 await copyDir(SRC_ASSETS, path.join(OUT, "assets"));
@@ -228,16 +239,23 @@ await writeFile(path.join(OUT, ".nojekyll"), "", "utf8");
 const pages = pageList();
 const report = [];
 
+/* one page; with marks, every wording carries its name for SPINE */
+function pageHtml(lang, def, marks) {
+  const page = { id: def.id, path: def.path, title: "", description: "" };
+  const c = context(lang, page, { marks });
+  const meta = def.meta(c);
+  page.title = meta.title;
+  page.description = meta.description;
+  const body = def.render(c);
+  const viewer = c.used.size ? viewerData(c, [...c.used]) : null;
+  return { meta, html: layout(c, { main: body.main, viewer: body.viewer === false ? null : viewer, preloadImage: body.preloadImage || null, bodyClass: body.bodyClass || "", jsonld: config.mode === "production" ? body.jsonld || null : null, planSuite: body.planSuite || null }) };
+}
+
 for (const lang of config.languages) {
   for (const def of pages) {
-    const page = { id: def.id, path: def.path, title: "", description: "" };
-    const c = context(lang, page);
-    const meta = def.meta(c);
-    page.title = meta.title;
-    page.description = meta.description;
-    const body = def.render(c);
-    const viewer = c.used.size ? viewerData(c, [...c.used]) : null;
-    const htmlText = layout(c, { main: body.main, viewer: body.viewer === false ? null : viewer, preloadImage: body.preloadImage || null, bodyClass: body.bodyClass || "", jsonld: config.mode === "production" ? body.jsonld || null : null, planSuite: body.planSuite || null });
+    /* made twice, so that the page with its marks is proved to be the page and nothing more */
+    const { meta, html } = pageHtml(lang, def, false);
+    const htmlText = markPage(pageHtml(lang, def, true).html, html, `${lang}/${def.path}`);
     await put(`${lang}/${def.path}index.html`, htmlText);
     report.push({ lang, id: def.id, path: `${lang}/${def.path}`, title: meta.title, description: meta.description, bytes: Buffer.byteLength(htmlText), gzip: zlib.gzipSync(htmlText).length });
   }
@@ -386,11 +404,13 @@ if (mediaMax > 200 * 1024) errors.push(`an image in docs/media is over 200 KB ($
 if (cssGz > 25 * 1024) errors.push(`CSS is ${(cssGz / 1024).toFixed(1)} KB compressed (budget 25)`);
 if (jsGz > 25 * 1024) errors.push(`JavaScript is ${(jsGz / 1024).toFixed(1)} KB compressed (budget 25)`);
 
-await mkdir(path.join(ROOT, "_private"), { recursive: true });
-await writeFile(path.join(ROOT, "_private/build-report.json"), JSON.stringify({ built: new Date().toISOString(), mode: config.mode, basePath: config.basePath, stamp, pages: report, cssGzip: cssGz, jsGzip: jsGz, media: { files: mediaCount, bytes: mediaBytes, largest: mediaMax }, warnings, errors }, null, 1), "utf8");
+/* a build into a copy leaves the studio's own records alone */
+const own = OUT === DOCS;
+if (own) await mkdir(path.join(ROOT, "_private"), { recursive: true });
+if (own) await writeFile(path.join(ROOT, "_private/build-report.json"), JSON.stringify({ built: new Date().toISOString(), mode: config.mode, basePath: config.basePath, stamp, pages: report, cssGzip: cssGz, jsGzip: jsGz, media: { files: mediaCount, bytes: mediaBytes, largest: mediaMax }, warnings, errors }, null, 1), "utf8");
 
 /* the open questions for the hotel, written from the same list that prints the notes on the pages */
-if (notes) {
+if (notes && own) {
   const name = (v) => (v.subject === "hotel" ? "Hotel" : suites[v.subject].name.en);
   const esc = (t) => String(t).split("|").join("/");
   const order = { conflicting: 0, unknown: 1, published: 2, confirmed: 3 };

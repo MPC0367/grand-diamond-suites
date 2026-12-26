@@ -8,6 +8,17 @@
   window.__gd = 1;
   var d = document;
   var root = d.documentElement;
+
+  /* SPINE's preview. Only inside O2's back office (a frame, opened with ?spine-preview=1) are two more files of this
+     site loaded: they show what somebody is typing there, in that frame alone. A visitor never loads them. They wait
+     for the page to be whole, so that every wording is in its place. */
+  if (window.parent !== window && /[?&]spine-preview=1(&|$)/.test(location.search) && d.currentScript) (function (at) {
+    var load = function () {
+      ["cms/spine-preview.js", "cms/kit/preview.js"].forEach(function (f) { var s = d.createElement("script"); s.async = false; s.src = at + f; d.body.appendChild(s); });
+    };
+    if (d.readyState === "complete") load(); else addEventListener("load", load);
+  })(d.currentScript.src.replace(/assets\/js\/site\.js.*$/, ""));
+
   var boot = {};
   try { boot = JSON.parse(d.getElementById("boot").textContent); } catch (e) { boot = { t: {}, viewer: {}, booking: {} }; }
   var T = boot.t || {};

@@ -66,6 +66,7 @@ Suite), the page says so beside the figure. Those points are kept in one list,
 | `src/assets/` | One stylesheet, one script, fonts, logos and the map plates |
 | `tools/` | Build, local server and checks, plus the scripts that made the images, map and logo files |
 | `docs/` | The built site. GitHub Pages serves this folder. |
+| `docs/cms/`, `docs/content/` | The website's side of SPINE's text editor (`docs/cms/README.md`). The build leaves both alone. |
 
 ## Build and run
 
@@ -110,6 +111,13 @@ in this repository; they are kept as a record of how the files were made. With a
 the originals, set `GDS_ORIGINALS` to its folder before running `tools/images.mjs` or
 `tools/social-card.mjs`. The built photographs in `docs/media` are in the repository, so a
 clone builds and runs without them.
+
+## Texts changed in SPINE
+
+O2's back office, SPINE, may change a short list of ordinary headings here. What is typed there is kept in
+`docs/cms/texts.json` and laid over `src/content` on every build, so building by hand keeps
+it, and changing the same sentence in `src/content` replaces it. Everything the site says about
+the hotel is locked. `docs/cms/README.md` explains the rest, the way back included.
 
 ## Photographs and map
 
